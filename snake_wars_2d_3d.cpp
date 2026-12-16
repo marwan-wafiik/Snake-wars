@@ -129,7 +129,7 @@ void BuildMap(int mapId) {
 
 bool IsCellFree(int cx, int cz) {
     if (cx < 0 || cx >= GRID_SIZE || cz < 0 || cz >= GRID_SIZE) return false;
-    if (obstacles[cx][cz] == 1) return false;
+    if (obstacles[cx][cz] != 0) return false;
     for (int i = 0; i < p1.length; i++) if (p1.x[i] == cx && p1.z[i] == cz) return false;
     for (int i = 0; i < p2.length; i++) if (p2.x[i] == cx && p2.z[i] == cz) return false;
     for (int i = 0; i < 2; i++) if (appleX[i] == cx && appleZ[i] == cz) return false;
@@ -139,12 +139,19 @@ bool IsCellFree(int cx, int cz) {
 }
 
 void SpawnFreeCell(int &outX, int &outZ) {
-    int tries = 0;
-    do {
-        outX = rand() % GRID_SIZE;
-        outZ = rand() % GRID_SIZE;
-        tries++;
-    } while (!IsCellFree(outX, outZ) && tries < 500);
+    int fx[MAX_LEN], fz[MAX_LEN], count = 0;
+    for (int x = 0; x < GRID_SIZE; x++) {
+        for (int z = 0; z < GRID_SIZE; z++) {
+            if (IsCellFree(x, z)) { fx[count] = x; fz[count] = z; count++; }
+        }
+    }
+    if (count > 0) {
+        int pick = rand() % count;
+        outX = fx[pick];
+        outZ = fz[pick];
+    } else {
+        outX = -1; outZ = -1;
+    }
 }
 
 void InitRound() {
@@ -278,7 +285,7 @@ void StepSnake(Snake &s, Snake &opponent) {
     for (int i = 0; i < 2; i++) {
         if (nx == appleX[i] && nz == appleZ[i]) {
             if (s.length < MAX_LEN - 1) s.length++;
-            s.score += 10; s.applesEaten++; s.totalApples++;
+            s.score += 1; s.applesEaten++; s.totalApples++;
             if (s.length > s.maxLength) s.maxLength = s.length;
             if (s.score > bestScore) bestScore = s.score;
             SpawnParticles3D(nx + 0.5f, 0.5f, nz + 0.5f, 1.0f, 0.25f, 0.25f);
@@ -292,7 +299,7 @@ void StepSnake(Snake &s, Snake &opponent) {
         while (grow-- > 0 && s.length < MAX_LEN - 1) {
             s.x[s.length] = s.x[s.length - 1]; s.z[s.length] = s.z[s.length - 1]; s.length++;
         }
-        s.score += 30;
+        s.score += 3;
         if (s.length > s.maxLength) s.maxLength = s.length;
         if (s.score > bestScore) bestScore = s.score;
         SpawnParticles3D(nx + 0.5f, 0.6f, nz + 0.5f, 1.0f, 0.85f, 0.1f);

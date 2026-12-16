@@ -31,15 +31,15 @@ int obstacles[GRID_SIZE][GRID_SIZE];
 
 struct Snake {
     int x[MAX_LEN], y[MAX_LEN];
-    int prevX[MAX_LEN], prevY[MAX_LEN]; // For smooth interpolation between ticks
+    int prevX[MAX_LEN], prevY[MAX_LEN];
     int length, dir;
     int dirQueue[2], queueCount;
     int score, roundsWon, applesEaten, powerUpsUsed, totalApples, totalPowerUps, maxLength;
-    int speedTimer, shieldActive, ghostTimer, reverseTimer; // Timed power-ups (in ticks)
+    int speedTimer, shieldActive, ghostTimer, reverseTimer;
     bool alive, active;
 };
 
-Snake snakes[3]; // 0=P1(Green), 1=P2(Blue), 2=AI-3(Orange, active in Mode 3)
+Snake snakes[3]; // 0=P1(Green), 1=P2(Blue), 2=AI-3(Orange in Mode 3)
 
 int appleX[2], appleY[2];
 int starX = -1, starY = -1, starActive = 0, starTimer = 0;
@@ -53,7 +53,7 @@ int pUpX = -1, pUpY = -1, pUpType = 0, pUpActive = 0, pUpSpawnTimer = 0;
 int roundNumber = 1;
 char roundMessage[128] = "";
 
-// Fixed-tick interpolation state (20ms render loop, variable logic tick)
+// Fixed-tick interpolation state (20ms render loop)
 int logicAccumMs = 0;
 int currentTickMs = 135;
 float interpAlpha = 1.0f;
@@ -63,9 +63,10 @@ int animFrame = 0;
 struct ReplayFrame {
     int sx[3][64], sy[3][64], slen[3], sdir[3];
     bool salive[3];
+    int ax[2], ay[2], stx, sty, stact;
 };
 ReplayFrame replayFrames[MAX_REPLAY_TICKS];
-int replayCount = 0, replayCursor = 0;
+int replayCount = 0, replayCursor = 0, replaySubTick = 0;
 
 // Particles & Screen Shake
 struct Particle { float x, y, vx, vy, r, g, b; int life; };
@@ -103,10 +104,19 @@ void DrawText(float x, float y, const char* text, void* font = GLUT_BITMAP_HELVE
     for (int i = 0; text[i] != '\0'; i++) glutBitmapCharacter(font, text[i]);
 }
 
-void DrawCircle(float cx, float cy, float r, int segments = 16) {
+void DrawCircle(float cx, float cy, float r, int segments = 18) {
     glBegin(GL_TRIANGLE_FAN);
     glVertex2f(cx, cy);
     for (int i = 0; i <= segments; i++) {
+        float a = 2.0f * PI * i / segments;
+        glVertex2f(cx + r * cosf(a), cy + r * sinf(a));
+    }
+    glEnd();
+}
+
+void DrawRing(float cx, float cy, float r, int segments = 20) {
+    glBegin(GL_LINE_LOOP);
+    for (int i = 0; i < segments; i++) {
         float a = 2.0f * PI * i / segments;
         glVertex2f(cx + r * cosf(a), cy + r * sinf(a));
     }
@@ -157,12 +167,11 @@ void BuildMap(int mapId) {
             obstacles[i][GRID_SIZE - 1 - j] = obstacles[GRID_SIZE - 1 - i][GRID_SIZE - 1 - j] = 1;
         }
     } else if (mapId == 2) {
-        for (int x = 10; x < 20; x++) if (x != 14 && x != 15) obstacles[x][10] = obstacles[x][19] = 1;
+        for (int x = 9; x < 21; x++) if (x != 14 && x != 15) obstacles[x][10] = obstacles[x][19] = 1;
     } else if (mapId == 3) {
-        // Random obstacle mode validated by flood-fill
         for (int k = 0; k < 45; k++) {
             int rx = 2 + rand() % (GRID_SIZE - 4), ry = 2 + rand() % (GRID_SIZE - 4);
-            if ((rx < 9 && ry < 7) || (rx > 20 && ry > 22)) continue; // keep spawns clear
+            if ((rx < 9 && ry < 7) || (rx > 20 && ry > 22) || (rx < 9 && ry > 22)) continue;
             obstacles[rx][ry] = 1;
             if (!ValidateMapFloodFill()) obstacles[rx][ry] = 0;
         }
@@ -206,6 +215,9 @@ void RecordReplayFrame() {
         rf.sdir[s] = snakes[s].dir; rf.salive[s] = snakes[s].alive && snakes[s].active;
         for (int i = 0; i < rf.slen[s]; i++) { rf.sx[s][i] = snakes[s].x[i]; rf.sy[s][i] = snakes[s].y[i]; }
     }
+    rf.ax[0] = appleX[0]; rf.ay[0] = appleY[0];
+    rf.ax[1] = appleX[1]; rf.ay[1] = appleY[1];
+    rf.stx = starX; rf.sty = starY; rf.stact = starActive;
 }
 
 void InitRound() {
@@ -229,7 +241,10 @@ void InitRound() {
 }
 
 void StartNewMatch() {
-    for (int i = 0; i < 3; i++) { snakes[i].score = 0; snakes[i].roundsWon = 0; snakes[i].totalApples = 0; snakes[i].totalPowerUps = 0; snakes[i].maxLength = 4; }
+    for (int i = 0; i < 3; i++) {
+        snakes[i].score = 0; snakes[i].roundsWon = 0;
+        snakes[i].totalApples = 0; snakes[i].totalPowerUps = 0; snakes[i].maxLength = 4;
+    }
     roundNumber = 1;
     InitRound();
     gameState = STATE_PLAYING;
@@ -246,13 +261,12 @@ bool WillCollide(int nx, int ny, bool isGhost) {
     if (nx < 0 || nx >= GRID_SIZE || ny < 0 || ny >= GRID_SIZE) return true;
     if (obstacles[nx][ny] == 1) return true;
     if (!isGhost) {
-        for (int s = 0; s < 3; s++) if (snakes[s].active)
+        for (int s = 0; s < 3; s++) if (snakes[s].active && snakes[s].alive)
             for (int i = 0; i < snakes[s].length; i++) if (snakes[s].x[i] == nx && snakes[s].y[i] == ny) return true;
     }
     return false;
 }
 
-// Level 2 & 3 BFS distance to nearest food
 int BFSDistToFood(int sx, int sy, bool isGhost) {
     bool vis[GRID_SIZE][GRID_SIZE] = { false };
     int qx[MAX_LEN], qy[MAX_LEN], qd[MAX_LEN], head = 0, tail = 0;
@@ -298,7 +312,7 @@ void ComputeAIMove(Snake &ai) {
         if (!WillCollide(ai.x[0] + dx[d], ai.y[0] + dy[d], ghost)) safeDirs[safeCount++] = d;
     }
     if (safeCount == 0) return;
-    if (aiLevel == 1) { ai.dir = safeDirs[rand() % safeCount]; return; } // Level 1: Random safe
+    if (aiLevel == 1) { ai.dir = safeDirs[rand() % safeCount]; return; }
 
     int bestDir = safeDirs[0], bestRank = 999999;
     for (int i = 0; i < safeCount; i++) {
@@ -347,7 +361,7 @@ void StepSnake(int idx) {
     for (int i = 0; i < 2; i++) {
         if (nx == appleX[i] && ny == appleY[i]) {
             if (s.length < MAX_LEN - 1) { s.prevX[s.length] = s.x[s.length - 1]; s.prevY[s.length] = s.y[s.length - 1]; s.length++; }
-            s.score += 10; s.applesEaten++; s.totalApples++;
+            s.score += 1; s.applesEaten++; s.totalApples++;
             if (s.score > bestScore) bestScore = s.score;
             SpawnParticles(nx + 0.5f, ny + 0.5f, 1.0f, 0.25f, 0.25f);
             PlayOverlapSFX("eat", "eat.wav");
@@ -361,7 +375,7 @@ void StepSnake(int idx) {
             s.x[s.length] = s.prevX[s.length] = s.x[s.length - 1];
             s.y[s.length] = s.prevY[s.length] = s.y[s.length - 1]; s.length++;
         }
-        s.score += 30; if (s.score > bestScore) bestScore = s.score;
+        s.score += 3; if (s.score > bestScore) bestScore = s.score;
         SpawnParticles(nx + 0.5f, ny + 0.5f, 1.0f, 0.85f, 0.1f);
         PlayVoiceOver("vo_star.wav");
         starActive = 0; starTimer = 80;
@@ -372,8 +386,11 @@ void StepSnake(int idx) {
         SpawnParticles(nx + 0.5f, ny + 0.5f, 0.2f, 0.9f, 1.0f);
         if (pUpType == 0) { s.speedTimer = 45; PlayVoiceOver("vo_speed.wav"); }
         else if (pUpType == 1) { s.shieldActive = 1; PlayVoiceOver("vo_shield.wav"); }
-        else if (pUpType == 2) { s.ghostTimer = 25; } // Ghost through bodies (~3s)
-        else { snakes[1 - (idx % 2)].reverseTimer = 40; PlayVoiceOver("vo_reverse.wav"); }
+        else if (pUpType == 2) { s.ghostTimer = 25; }
+        else {
+            for (int k = 0; k < 3; k++) if (k != idx && snakes[k].active) snakes[k].reverseTimer = 40;
+            PlayVoiceOver("vo_reverse.wav");
+        }
         pUpActive = 0; pUpSpawnTimer = 60;
     }
 }
@@ -381,11 +398,11 @@ void StepSnake(int idx) {
 void DrawSnakeInterpolated(Snake &s, float r, float g, float b) {
     if (!s.active) return;
     float alpha = (gameState == STATE_PLAYING) ? interpAlpha : 1.0f;
-    if (s.ghostTimer > 0) glColor4f(r, g, b, 0.45f); else glColor3f(r, g, b);
 
     for (int i = 1; i < s.length; i++) {
-        float ix = s.prevX[i] + (s.x[i] - s.prevX[i]) * alpha;
-        float iy = s.prevY[i] + (s.y[i] - s.prevY[i]) * alpha;
+        bool portalJump = (abs(s.x[i] - s.prevX[i]) > 1 || abs(s.y[i] - s.prevY[i]) > 1);
+        float ix = portalJump ? (float)s.x[i] : s.prevX[i] + (s.x[i] - s.prevX[i]) * alpha;
+        float iy = portalJump ? (float)s.y[i] : s.prevY[i] + (s.y[i] - s.prevY[i]) * alpha;
         float shade = 1.0f - 0.35f * ((float)i / (s.length + 1));
         glColor4f(r * shade, g * shade, b * shade, s.ghostTimer > 0 ? 0.45f : 1.0f);
         glBegin(GL_QUADS);
@@ -394,179 +411,243 @@ void DrawSnakeInterpolated(Snake &s, float r, float g, float b) {
         glEnd();
     }
 
-    float hx = s.prevX[0] + (s.x[0] - s.prevX[0]) * alpha;
-    float hy = s.prevY[0] + (s.y[0] - s.prevY[0]) * alpha;
+    bool headJump = (abs(s.x[0] - s.prevX[0]) > 1 || abs(s.y[0] - s.prevY[0]) > 1);
+    float hx = headJump ? (float)s.x[0] : s.prevX[0] + (s.x[0] - s.prevX[0]) * alpha;
+    float hy = headJump ? (float)s.y[0] : s.prevY[0] + (s.y[0] - s.prevY[0]) * alpha;
+
     glColor4f(r, g, b, s.ghostTimer > 0 ? 0.55f : 1.0f);
     glBegin(GL_QUADS);
-    glVertex2f(hx + 0.04f, hy + 0.04f); glVertex2f(hx + 0.96f, hy + 0.04f);
-    glVertex2f(hx + 0.96f, hy + 0.96f); glVertex2f(hx + 0.04f, hy + 0.96f);
+    glVertex2f(hx + 0.03f, hy + 0.03f); glVertex2f(hx + 0.97f, hy + 0.03f);
+    glVertex2f(hx + 0.97f, hy + 0.97f); glVertex2f(hx + 0.03f, hy + 0.97f);
     glEnd();
 
     float cx = hx + 0.5f, cy = hy + 0.5f;
+    if (s.shieldActive) { glColor3f(1, 1, 1); glLineWidth(2.0f); DrawRing(cx, cy, 0.62f); glLineWidth(1.0f); }
+    if (s.reverseTimer > 0) { glColor3f(0.85f, 0.3f, 0.95f); glLineWidth(2.0f); DrawRing(cx, cy, 0.68f); glLineWidth(1.0f); }
+
     float dx[4] = { 1, 0, -1, 0 }, dy[4] = { 0, 1, 0, -1 };
+    float px = -dy[s.dir], py = dx[s.dir];
     if (s.alive) {
-        // Directional eye
-        glColor3f(1, 1, 1); DrawCircle(cx + dx[s.dir] * 0.22f, cy + dy[s.dir] * 0.22f, 0.16f);
-        glColor3f(0, 0, 0); DrawCircle(cx + dx[s.dir] * 0.28f, cy + dy[s.dir] * 0.28f, 0.08f);
+        // Two expressive eyes
+        for (int e = -1; e <= 1; e += 2) {
+            float ex = cx + dx[s.dir] * 0.18f + px * 0.22f * e;
+            float ey = cy + dy[s.dir] * 0.18f + py * 0.22f * e;
+            glColor3f(1, 1, 1); DrawCircle(ex, ey, 0.13f, 10);
+            glColor3f(0, 0, 0); DrawCircle(ex + dx[s.dir] * 0.04f, ey + dy[s.dir] * 0.04f, 0.06f, 8);
+        }
         // Flicking forked tongue
         if ((animFrame / 8) % 2 == 0) {
-            glColor3f(1.0f, 0.2f, 0.2f);
+            glColor3f(1.0f, 0.2f, 0.25f);
             glLineWidth(2.0f);
             float tx = cx + dx[s.dir] * 0.48f, ty = cy + dy[s.dir] * 0.48f;
+            float tipX = tx + dx[s.dir] * 0.28f, tipY = ty + dy[s.dir] * 0.28f;
             glBegin(GL_LINES);
-            glVertex2f(tx, ty); glVertex2f(tx + dx[s.dir] * 0.35f, ty + dy[s.dir] * 0.35f);
+            glVertex2f(tx, ty); glVertex2f(tipX, tipY);
+            glVertex2f(tipX, tipY); glVertex2f(tipX + dx[s.dir] * 0.14f + px * 0.12f, tipY + dy[s.dir] * 0.14f + py * 0.12f);
+            glVertex2f(tipX, tipY); glVertex2f(tipX + dx[s.dir] * 0.14f - px * 0.12f, tipY + dy[s.dir] * 0.14f - py * 0.12f);
             glEnd();
             glLineWidth(1.0f);
         }
     } else {
-        glColor3f(1, 1, 1); DrawCircle(cx - 0.18f, cy + 0.18f, 0.08f); DrawCircle(cx + 0.18f, cy + 0.18f, 0.08f);
-        glColor3f(1, 0.2f, 0.2f); glLineWidth(2.0f); DrawArc(cx, cy - 0.25f, 0.22f, 20, 160); glLineWidth(1.0f);
+        glColor3f(1, 1, 1); DrawCircle(cx - 0.18f, cy + 0.18f, 0.09f); DrawCircle(cx + 0.18f, cy + 0.18f, 0.09f);
+        glColor3f(1, 0.2f, 0.2f); glLineWidth(2.0f); DrawArc(cx, cy - 0.26f, 0.22f, 20, 160); glLineWidth(1.0f);
     }
+}
+
+void DrawCenteredBox(float x1, float y1, float x2, float y2) {
+    glColor4f(0.05f, 0.07f, 0.14f, 0.96f);
+    glBegin(GL_QUADS); glVertex2f(x1, y1); glVertex2f(x2, y1); glVertex2f(x2, y2); glVertex2f(x1, y2); glEnd();
+    glColor3f(0.25f, 0.72f, 0.95f);
+    glLineWidth(2.0f);
+    glBegin(GL_LINE_LOOP); glVertex2f(x1, y1); glVertex2f(x2, y1); glVertex2f(x2, y2); glVertex2f(x1, y2); glEnd();
+    glLineWidth(1.0f);
 }
 
 void OnDisplay() {
     glClear(GL_COLOR_BUFFER_BIT);
     glMatrixMode(GL_MODELVIEW); glLoadIdentity();
-    if (shakeFrames > 0) glTranslatef(((rand() % 11) - 5) * 0.08f, ((rand() % 11) - 5) * 0.08f, 0);
+    if (shakeFrames > 0 && gameState == STATE_PLAYING)
+        glTranslatef(((rand() % 11) - 5) * 0.08f, ((rand() % 11) - 5) * 0.08f, 0);
 
-    glColor3f(0.14f, 0.16f, 0.25f);
-    glBegin(GL_LINES);
-    for (int i = 0; i <= GRID_SIZE; i++) {
-        glVertex2f((float)i, 0); glVertex2f((float)i, GRID_SIZE);
-        glVertex2f(0, (float)i); glVertex2f(GRID_SIZE, (float)i);
-    }
-    glEnd();
-
-    glColor3f(0.45f, 0.48f, 0.58f);
-    for (int x = 0; x < GRID_SIZE; x++) for (int y = 0; y < GRID_SIZE; y++) if (obstacles[x][y]) {
-        glBegin(GL_QUADS);
-        glVertex2f(x + 0.05f, y + 0.05f); glVertex2f(x + 0.95f, y + 0.05f);
-        glVertex2f(x + 0.95f, y + 0.95f); glVertex2f(x + 0.05f, y + 0.95f);
-        glEnd();
+    // Subtle checkerboard arena floor
+    for (int x = 0; x < GRID_SIZE; x++) {
+        for (int y = 0; y < GRID_SIZE; y++) {
+            if ((x + y) % 2 == 0) glColor3f(0.09f, 0.11f, 0.18f);
+            else glColor3f(0.11f, 0.13f, 0.21f);
+            glBegin(GL_QUADS);
+            glVertex2f((float)x, (float)y); glVertex2f((float)x + 1, (float)y);
+            glVertex2f((float)x + 1, (float)y + 1); glVertex2f((float)x, (float)y + 1);
+            glEnd();
+        }
     }
 
-    // Portals
-    glColor3f(0.1f, 0.9f, 1.0f); DrawCircle(portalAX + 0.5f, portalAY + 0.5f, 0.42f);
-    glColor3f(0.9f, 0.2f, 1.0f); DrawCircle(portalBX + 0.5f, portalBY + 0.5f, 0.42f);
-
-    if (gameState == STATE_REPLAY) {
-        ReplayFrame &rf = replayFrames[replayCursor];
-        float cols[3][3] = { {0.2f, 0.88f, 0.35f}, {0.25f, 0.55f, 0.98f}, {1.0f, 0.6f, 0.15f} };
-        for (int s = 0; s < 3; s++) if (rf.salive[s]) {
-            glColor3f(cols[s][0], cols[s][1], cols[s][2]);
-            for (int i = 0; i < rf.slen[s]; i++) {
-                glBegin(GL_QUADS);
-                glVertex2f(rf.sx[s][i] + 0.08f, rf.sy[s][i] + 0.08f); glVertex2f(rf.sx[s][i] + 0.92f, rf.sy[s][i] + 0.08f);
-                glVertex2f(rf.sx[s][i] + 0.92f, rf.sy[s][i] + 0.92f); glVertex2f(rf.sx[s][i] + 0.08f, rf.sy[s][i] + 0.92f);
-                glEnd();
-            }
-        }
-    } else {
-        glColor3f(0.95f, 0.22f, 0.22f);
-        for (int i = 0; i < 2; i++) if (appleX[i] >= 0) DrawCircle(appleX[i] + 0.5f, appleY[i] + 0.5f, 0.36f);
-
-        if (starActive) {
-            glPushMatrix(); glTranslatef(starX + 0.5f, starY + 0.5f, 0); glRotatef(starAngle, 0, 0, 1);
-            glColor3f(1.0f, 0.85f, 0.1f);
-            glBegin(GL_TRIANGLES);
-            glVertex2f(0, 0.45f); glVertex2f(-0.38f, -0.25f); glVertex2f(0.38f, -0.25f);
-            glVertex2f(0, -0.45f); glVertex2f(-0.38f, 0.25f); glVertex2f(0.38f, 0.25f);
-            glEnd(); glPopMatrix();
-        }
-
-        if (pUpActive) {
-            if (pUpType == 0) glColor3f(0.1f, 0.9f, 1.0f);
-            else if (pUpType == 1) glColor3f(0.95f, 0.95f, 1.0f);
-            else if (pUpType == 2) glColor3f(0.6f, 0.95f, 0.85f);
-            else glColor3f(0.85f, 0.3f, 0.95f);
-            glBegin(GL_POLYGON);
-            glVertex2f(pUpX + 0.5f, pUpY + 0.92f); glVertex2f(pUpX + 0.92f, pUpY + 0.5f);
-            glVertex2f(pUpX + 0.5f, pUpY + 0.08f); glVertex2f(pUpX + 0.08f, pUpY + 0.5f);
+    if (gameState != STATE_MENU) {
+        // Obstacles
+        for (int x = 0; x < GRID_SIZE; x++) for (int y = 0; y < GRID_SIZE; y++) if (obstacles[x][y]) {
+            glColor3f(0.38f, 0.42f, 0.54f);
+            glBegin(GL_QUADS);
+            glVertex2f(x + 0.05f, y + 0.05f); glVertex2f(x + 0.95f, y + 0.05f);
+            glVertex2f(x + 0.95f, y + 0.95f); glVertex2f(x + 0.05f, y + 0.95f);
+            glEnd();
+            glColor3f(0.55f, 0.60f, 0.72f);
+            glBegin(GL_LINE_LOOP);
+            glVertex2f(x + 0.05f, y + 0.05f); glVertex2f(x + 0.95f, y + 0.05f);
+            glVertex2f(x + 0.95f, y + 0.95f); glVertex2f(x + 0.05f, y + 0.95f);
             glEnd();
         }
 
-        DrawSnakeInterpolated(snakes[0], 0.2f, 0.88f, 0.35f);
-        DrawSnakeInterpolated(snakes[1], 0.25f, 0.55f, 0.98f);
-        DrawSnakeInterpolated(snakes[2], 1.0f, 0.6f, 0.15f);
-    }
+        // Animated Portals
+        float pulse = 0.36f + 0.06f * sinf(animFrame * 0.18f);
+        glColor3f(0.08f, 0.85f, 1.0f); DrawCircle(portalAX + 0.5f, portalAY + 0.5f, pulse);
+        glColor3f(0.85f, 0.98f, 1.0f); DrawRing(portalAX + 0.5f, portalAY + 0.5f, 0.46f);
+        glColor3f(0.88f, 0.22f, 1.0f); DrawCircle(portalBX + 0.5f, portalBY + 0.5f, pulse);
+        glColor3f(0.98f, 0.82f, 1.0f); DrawRing(portalBX + 0.5f, portalBY + 0.5f, 0.46f);
 
-    glPointSize(5.0f); glBegin(GL_POINTS);
-    for (int i = 0; i < MAX_PARTICLES; i++) if (particles[i].life > 0) {
-        glColor3f(particles[i].r, particles[i].g, particles[i].b);
-        glVertex2f(particles[i].x, particles[i].y);
+        if (gameState == STATE_REPLAY) {
+            ReplayFrame &rf = replayFrames[replayCursor];
+            float cols[3][3] = { {0.2f, 0.88f, 0.35f}, {0.25f, 0.55f, 0.98f}, {1.0f, 0.6f, 0.15f} };
+            glColor3f(0.95f, 0.22f, 0.22f);
+            for (int i = 0; i < 2; i++) if (rf.ax[i] >= 0) DrawCircle(rf.ax[i] + 0.5f, rf.ay[i] + 0.5f, 0.36f);
+            if (rf.stact) { glColor3f(1.0f, 0.85f, 0.1f); DrawCircle(rf.stx + 0.5f, rf.sty + 0.5f, 0.4f); }
+            for (int s = 0; s < 3; s++) if (rf.salive[s]) {
+                glColor3f(cols[s][0], cols[s][1], cols[s][2]);
+                for (int i = 0; i < rf.slen[s]; i++) {
+                    glBegin(GL_QUADS);
+                    glVertex2f(rf.sx[s][i] + 0.08f, rf.sy[s][i] + 0.08f); glVertex2f(rf.sx[s][i] + 0.92f, rf.sy[s][i] + 0.08f);
+                    glVertex2f(rf.sx[s][i] + 0.92f, rf.sy[s][i] + 0.92f); glVertex2f(rf.sx[s][i] + 0.08f, rf.sy[s][i] + 0.92f);
+                    glEnd();
+                }
+            }
+        } else {
+            // Styled Red Apples with leaf
+            for (int i = 0; i < 2; i++) if (appleX[i] >= 0) {
+                float ax = appleX[i] + 0.5f, ay = appleY[i] + 0.46f;
+                glColor3f(0.95f, 0.18f, 0.20f); DrawCircle(ax, ay, 0.38f);
+                glColor3f(1.0f, 0.6f, 0.6f); DrawCircle(ax - 0.12f, ay + 0.12f, 0.09f, 8);
+                glColor3f(0.25f, 0.9f, 0.35f);
+                glBegin(GL_TRIANGLES); glVertex2f(ax, ay + 0.32f); glVertex2f(ax + 0.22f, ay + 0.52f); glVertex2f(ax + 0.06f, ay + 0.54f); glEnd();
+            }
+
+            if (starActive) {
+                glPushMatrix(); glTranslatef(starX + 0.5f, starY + 0.5f, 0); glRotatef(starAngle, 0, 0, 1);
+                glColor3f(1.0f, 0.85f, 0.1f);
+                glBegin(GL_TRIANGLES);
+                glVertex2f(0, 0.46f); glVertex2f(-0.38f, -0.25f); glVertex2f(0.38f, -0.25f);
+                glVertex2f(0, -0.46f); glVertex2f(-0.38f, 0.25f); glVertex2f(0.38f, 0.25f);
+                glEnd(); glPopMatrix();
+            }
+
+            if (pUpActive) {
+                const char* pChar = "S";
+                if (pUpType == 0) { glColor3f(0.1f, 0.9f, 1.0f); pChar = "S"; }
+                else if (pUpType == 1) { glColor3f(0.95f, 0.95f, 1.0f); pChar = "H"; }
+                else if (pUpType == 2) { glColor3f(0.5f, 0.98f, 0.82f); pChar = "G"; }
+                else { glColor3f(0.85f, 0.3f, 0.95f); pChar = "R"; }
+                glBegin(GL_POLYGON);
+                glVertex2f(pUpX + 0.5f, pUpY + 0.94f); glVertex2f(pUpX + 0.94f, pUpY + 0.5f);
+                glVertex2f(pUpX + 0.5f, pUpY + 0.06f); glVertex2f(pUpX + 0.06f, pUpY + 0.5f);
+                glEnd();
+                glColor3f(0.05f, 0.06f, 0.1f);
+                DrawText(pUpX + 0.32f, pUpY + 0.32f, pChar, GLUT_BITMAP_HELVETICA_12);
+            }
+
+            DrawSnakeInterpolated(snakes[0], 0.2f, 0.88f, 0.35f);
+            DrawSnakeInterpolated(snakes[1], 0.25f, 0.55f, 0.98f);
+            DrawSnakeInterpolated(snakes[2], 1.0f, 0.6f, 0.15f);
+        }
+
+        glPointSize(5.0f); glBegin(GL_POINTS);
+        for (int i = 0; i < MAX_PARTICLES; i++) if (particles[i].life > 0) {
+            glColor3f(particles[i].r, particles[i].g, particles[i].b);
+            glVertex2f(particles[i].x, particles[i].y);
+        }
+        glEnd(); glPointSize(1.0f);
     }
-    glEnd(); glPointSize(1.0f);
 
     // Top HUD Bar
     glLoadIdentity();
-    glColor3f(0.08f, 0.1f, 0.18f);
+    glColor3f(0.06f, 0.08f, 0.15f);
     glBegin(GL_QUADS); glVertex2f(0, 30); glVertex2f(30, 30); glVertex2f(30, 33); glVertex2f(0, 33); glEnd();
+    glColor3f(0.25f, 0.72f, 0.95f);
+    glBegin(GL_LINES); glVertex2f(0, 30); glVertex2f(30, 30); glEnd();
 
-    char hud[160];
+    char hud[180];
     glColor3f(0.3f, 0.95f, 0.4f);
     sprintf(hud, "P1:%d R:%d/5 %s%s%s", snakes[0].score, snakes[0].roundsWon,
-            snakes[0].shieldActive ? "[SHD]" : "", snakes[0].ghostTimer > 0 ? "[GHOST]" : "", snakes[0].speedTimer > 0 ? "[SPD]" : "");
+            snakes[0].shieldActive ? "[SHD]" : "",
+            snakes[0].ghostTimer > 0 ? "[GH]" : "",
+            snakes[0].speedTimer > 0 ? "[SPD]" : "");
     DrawText(0.4f, 31.2f, hud, GLUT_BITMAP_HELVETICA_12);
 
     glColor3f(0.4f, 0.7f, 1.0f);
-    sprintf(hud, "P2:%d R:%d/5 %s", snakes[1].score, snakes[1].roundsWon, gameState == STATE_REPLAY ? "[REPLAY]" : "");
-    DrawText(16.0f, 31.2f, hud, GLUT_BITMAP_HELVETICA_12);
+    sprintf(hud, "P2:%d R:%d/5 %s%s", snakes[1].score, snakes[1].roundsWon,
+            snakes[1].ghostTimer > 0 ? "[GH]" : "", snakes[1].reverseTimer > 0 ? "[REV]" : "");
+    DrawText(10.5f, 31.2f, hud, GLUT_BITMAP_HELVETICA_12);
+
+    glColor3f(1.0f, 0.85f, 0.25f);
+    if (gameMode == 3)
+        sprintf(hud, "P3:%d R:%d/5 | Best:%d", snakes[2].score, snakes[2].roundsWon, bestScore);
+    else
+        sprintf(hud, "Rnd:%d | Best:%d %s", roundNumber, bestScore, gameState == STATE_REPLAY ? "[REPLAY]" : "");
+    DrawText(20.5f, 31.2f, hud, GLUT_BITMAP_HELVETICA_12);
 
     if (gameState != STATE_PLAYING && gameState != STATE_REPLAY) {
-        glColor4f(0.05f, 0.06f, 0.12f, 0.88f);
-        glBegin(GL_QUADS); glVertex2f(2.5f, 4.5f); glVertex2f(27.5f, 4.5f); glVertex2f(27.5f, 25.5f); glVertex2f(2.5f, 25.5f); glEnd();
-        char line[128];
+        DrawCenteredBox(2.2f, 3.2f, 27.8f, 26.8f);
+        char line[160];
         if (gameState == STATE_MENU) {
-            glColor3f(1, 0.85f, 0.2f); DrawText(10.0f, 22.5f, "SNAKE WARS (2D)");
+            glColor3f(1, 0.85f, 0.2f); DrawText(9.5f, 23.6f, "SNAKE WARS (2D)");
             glColor3f(1, 1, 1);
             const char* mNames[3] = { "1-Player (vs AI)", "2-Player (Arrows vs WASD)", "3-Snake FFA (1 Human + 2 AI)" };
-            sprintf(line, "Mode [1/2/3]: %s", mNames[gameMode - 1]); DrawText(4.2f, 19.0f, line, GLUT_BITMAP_HELVETICA_12);
-            const char* aNames[3] = { "L1 Random", "L2 BFS Food", "L3 BFS+FloodFill" };
-            sprintf(line, "AI Level [A]: %s", aNames[aiLevel - 1]); DrawText(4.2f, 16.5f, line, GLUT_BITMAP_HELVETICA_12);
-            const char* mapN[4] = { "Open", "Four Pillars", "Twin Gates", "Random (FloodFill)" };
-            sprintf(line, "Map [M]: %s", mapN[selectedMap]); DrawText(4.2f, 14.0f, line, GLUT_BITMAP_HELVETICA_12);
-            glColor3f(0.3f, 0.95f, 0.4f); DrawText(7.2f, 10.0f, "Press ENTER or SPACE to Start");
+            sprintf(line, "Mode [1/2/3]: %s", mNames[gameMode - 1]); DrawText(4.0f, 20.0f, line, GLUT_BITMAP_HELVETICA_12);
+            const char* aNames[3] = { "L1 Random Safe", "L2 BFS to Food", "L3 BFS + Flood-Fill" };
+            sprintf(line, "AI Level [A]: %s", aNames[aiLevel - 1]); DrawText(4.0f, 17.6f, line, GLUT_BITMAP_HELVETICA_12);
+            const char* mapN[4] = { "Open Arena", "Four Pillars", "Twin Gates", "Random (Flood-Fill Validated)" };
+            sprintf(line, "Map [M]: %s", mapN[selectedMap]); DrawText(4.0f, 15.2f, line, GLUT_BITMAP_HELVETICA_12);
+            glColor3f(0.75f, 0.82f, 0.95f);
+            DrawText(4.0f, 11.8f, "PowerUps: [S] Speed  [H] Shield  [G] Ghost 3s  [R] Reverse", GLUT_BITMAP_HELVETICA_12);
+            DrawText(4.0f, 9.6f, "Keys: Arrows / WASD  |  P=Pause  |  R=Restart  |  V=Replay", GLUT_BITMAP_HELVETICA_12);
+            glColor3f(0.3f, 0.95f, 0.4f); DrawText(7.4f, 5.6f, "Press ENTER or SPACE to Start");
         } else if (gameState == STATE_PAUSED) {
             glColor3f(1, 0.85f, 0.2f); DrawText(12.2f, 17.0f, "PAUSED");
-            glColor3f(1, 1, 1); DrawText(8.5f, 14.0f, "Press P to Resume or R to Restart");
+            glColor3f(1, 1, 1); DrawText(8.2f, 13.5f, "Press P to Resume or R to Restart", GLUT_BITMAP_HELVETICA_12);
         } else if (gameState == STATE_ROUND_OVER) {
-            glColor3f(1, 0.85f, 0.2f); DrawText(6.5f, 22.0f, roundMessage);
+            glColor3f(1, 0.85f, 0.2f); DrawText(7.5f, 22.8f, roundMessage);
             glColor3f(0.3f, 0.95f, 0.4f);
             sprintf(line, "P1 -> Len:%d  Apples:%d  PowerUps:%d", snakes[0].length, snakes[0].applesEaten, snakes[0].powerUpsUsed);
-            DrawText(4.2f, 18.2f, line, GLUT_BITMAP_HELVETICA_12);
+            DrawText(4.2f, 18.5f, line, GLUT_BITMAP_HELVETICA_12);
             glColor3f(0.4f, 0.7f, 1.0f);
             sprintf(line, "P2 -> Len:%d  Apples:%d  PowerUps:%d", snakes[1].length, snakes[1].applesEaten, snakes[1].powerUpsUsed);
-            DrawText(4.2f, 15.6f, line, GLUT_BITMAP_HELVETICA_12);
+            DrawText(4.2f, 15.8f, line, GLUT_BITMAP_HELVETICA_12);
             if (gameMode == 3) {
                 glColor3f(1.0f, 0.6f, 0.15f);
                 sprintf(line, "P3 -> Len:%d  Apples:%d  PowerUps:%d", snakes[2].length, snakes[2].applesEaten, snakes[2].powerUpsUsed);
-                DrawText(4.2f, 13.0f, line, GLUT_BITMAP_HELVETICA_12);
+                DrawText(4.2f, 13.1f, line, GLUT_BITMAP_HELVETICA_12);
             }
-            glColor3f(1, 1, 1); DrawText(5.5f, 8.5f, "SPACE: Next Round | V: Watch Replay");
+            glColor3f(1, 1, 1); DrawText(6.0f, 8.0f, "SPACE: Next Round  |  V: Watch Replay", GLUT_BITMAP_HELVETICA_12);
         } else if (gameState == STATE_GAME_OVER) {
             int winIdx = 0;
             for (int i = 1; i < 3; i++) if (snakes[i].active && snakes[i].roundsWon > snakes[winIdx].roundsWon) winIdx = i;
             glColor3f(1, 0.85f, 0.2f);
             sprintf(line, "MATCH COMPLETE! SNAKE %d WINS!", winIdx + 1);
-            DrawText(5.2f, 22.8f, line);
+            DrawText(5.5f, 23.0f, line);
             glColor3f(0.3f, 0.95f, 0.4f);
-            sprintf(line, "P1: R:%d | Len:%d(Max:%d) | Apples:%d | Pwr:%d | Pts:%d",
+            sprintf(line, "P1: R:%d | Len:%d(Max:%d) | Apples:%d | Pwr:%d | Score:%d",
                     snakes[0].roundsWon, snakes[0].length, snakes[0].maxLength, snakes[0].totalApples, snakes[0].totalPowerUps, snakes[0].score);
-            DrawText(3.2f, 18.5f, line, GLUT_BITMAP_HELVETICA_12);
+            DrawText(3.0f, 18.6f, line, GLUT_BITMAP_HELVETICA_12);
             glColor3f(0.4f, 0.7f, 1.0f);
-            sprintf(line, "P2: R:%d | Len:%d(Max:%d) | Apples:%d | Pwr:%d | Pts:%d",
+            sprintf(line, "P2: R:%d | Len:%d(Max:%d) | Apples:%d | Pwr:%d | Score:%d",
                     snakes[1].roundsWon, snakes[1].length, snakes[1].maxLength, snakes[1].totalApples, snakes[1].totalPowerUps, snakes[1].score);
-            DrawText(3.2f, 15.8f, line, GLUT_BITMAP_HELVETICA_12);
+            DrawText(3.0f, 15.8f, line, GLUT_BITMAP_HELVETICA_12);
             if (gameMode == 3) {
                 glColor3f(1.0f, 0.6f, 0.15f);
-                sprintf(line, "P3: R:%d | Len:%d(Max:%d) | Apples:%d | Pwr:%d | Pts:%d",
+                sprintf(line, "P3: R:%d | Len:%d(Max:%d) | Apples:%d | Pwr:%d | Score:%d",
                         snakes[2].roundsWon, snakes[2].length, snakes[2].maxLength, snakes[2].totalApples, snakes[2].totalPowerUps, snakes[2].score);
-                DrawText(3.2f, 13.1f, line, GLUT_BITMAP_HELVETICA_12);
+                DrawText(3.0f, 13.0f, line, GLUT_BITMAP_HELVETICA_12);
             }
             glColor3f(1, 1, 1);
-            sprintf(line, "Best Match Score: %d", bestScore);
-            DrawText(9.2f, 10.2f, line, GLUT_BITMAP_HELVETICA_12);
-            glColor3f(0.3f, 0.95f, 0.4f); DrawText(5.5f, 6.8f, "R: Rematch | V: Replay | M: Menu");
+            sprintf(line, "Best Score: %d", bestScore);
+            DrawText(10.5f, 9.8f, line, GLUT_BITMAP_HELVETICA_12);
+            glColor3f(0.3f, 0.95f, 0.4f); DrawText(6.5f, 6.2f, "R: Rematch  |  V: Replay  |  M: Menu", GLUT_BITMAP_HELVETICA_12);
         }
     }
     glutSwapBuffers();
@@ -574,16 +655,17 @@ void OnDisplay() {
 
 void OnTimer(int value) {
     animFrame++;
-    starAngle += 6.0f; if (starAngle >= 360.0f) starAngle -= 360.0f;
+    starAngle += 5.0f; if (starAngle >= 360.0f) starAngle -= 360.0f;
     if (shakeFrames > 0) shakeFrames--;
     for (int i = 0; i < MAX_PARTICLES; i++) if (particles[i].life > 0) {
         particles[i].x += particles[i].vx; particles[i].y += particles[i].vy; particles[i].life--;
     }
 
     if (gameState == STATE_REPLAY) {
-        if (animFrame % 5 == 0) {
+        if (++replaySubTick >= 5) {
+            replaySubTick = 0;
             replayCursor++;
-            if (replayCursor >= replayCount) gameState = (snakes[0].roundsWon >= WIN_ROUNDS || snakes[1].roundsWon >= WIN_ROUNDS) ? STATE_GAME_OVER : STATE_ROUND_OVER;
+            if (replayCursor >= replayCount) gameState = (roundNumber > WIN_ROUNDS) ? STATE_GAME_OVER : STATE_ROUND_OVER;
         }
     } else if (gameState == STATE_PLAYING) {
         logicAccumMs += 20;
@@ -597,7 +679,6 @@ void OnTimer(int value) {
                 if (snakes[s].ghostTimer > 0) snakes[s].ghostTimer--;
                 if (snakes[s].reverseTimer > 0) snakes[s].reverseTimer--;
             }
-
             if (!starActive) { if (--starTimer <= 0) { SpawnFreeCell(starX, starY); starActive = 1; starTimer = 70; } }
             else if (--starTimer <= 0) { starActive = 0; starTimer = 80; }
 
@@ -609,8 +690,14 @@ void OnTimer(int value) {
             for (int s = 0; s < 3; s++) StepSnake(s);
             RecordReplayFrame();
 
-            if (snakes[0].alive && snakes[1].alive && snakes[0].x[0] == snakes[1].x[0] && snakes[0].y[0] == snakes[1].y[0]) {
-                snakes[0].alive = snakes[1].alive = false; shakeFrames = 3;
+            // Head-on collisions for all active pairs
+            for (int a = 0; a < 3; a++) {
+                for (int b = a + 1; b < 3; b++) {
+                    if (snakes[a].active && snakes[b].active && snakes[a].alive && snakes[b].alive &&
+                        snakes[a].x[0] == snakes[b].x[0] && snakes[a].y[0] == snakes[b].y[0]) {
+                        snakes[a].alive = snakes[b].alive = false; shakeFrames = 3;
+                    }
+                }
             }
 
             int aliveCount = 0, lastAlive = -1;
@@ -624,12 +711,14 @@ void OnTimer(int value) {
                 } else { roundNumber++; gameState = STATE_ROUND_OVER; }
             }
 
-            for (int s = 0; s < 3; s++) if (snakes[s].active && snakes[s].length > snakes[s].maxLength) snakes[s].maxLength = snakes[s].length;
-            int maxLen = snakes[0].length;
-            if (snakes[1].length > maxLen) maxLen = snakes[1].length;
+            int maxLen = 4;
+            for (int s = 0; s < 3; s++) if (snakes[s].active) {
+                if (snakes[s].length > snakes[s].maxLength) snakes[s].maxLength = snakes[s].length;
+                if (snakes[s].length > maxLen) maxLen = snakes[s].length;
+            }
             currentTickMs = 145 - (maxLen * 3);
             if (currentTickMs < 65) currentTickMs = 65;
-            if (snakes[0].speedTimer > 0 || snakes[1].speedTimer > 0) currentTickMs = (int)(currentTickMs * 0.65f);
+            if (snakes[0].speedTimer > 0 || snakes[1].speedTimer > 0 || snakes[2].speedTimer > 0) currentTickMs = (int)(currentTickMs * 0.65f);
         }
     }
     glutPostRedisplay();
@@ -659,10 +748,10 @@ void OnKeyPress(unsigned char key, int x, int y) {
         else if (key == 'r' || key == 'R') StartNewMatch();
     } else if (gameState == STATE_ROUND_OVER) {
         if (key == ' ' || key == 13) { InitRound(); gameState = STATE_PLAYING; }
-        else if ((key == 'v' || key == 'V') && replayCount > 0) { replayCursor = 0; gameState = STATE_REPLAY; }
+        else if ((key == 'v' || key == 'V') && replayCount > 0) { replayCursor = 0; replaySubTick = 0; gameState = STATE_REPLAY; }
     } else if (gameState == STATE_GAME_OVER) {
         if (key == 'r' || key == 'R') StartNewMatch();
-        else if ((key == 'v' || key == 'V') && replayCount > 0) { replayCursor = 0; gameState = STATE_REPLAY; }
+        else if ((key == 'v' || key == 'V') && replayCount > 0) { replayCursor = 0; replaySubTick = 0; gameState = STATE_REPLAY; }
         else if (key == 'm' || key == 'M') gameState = STATE_MENU;
     } else if (gameState == STATE_REPLAY && key == ' ') {
         gameState = STATE_ROUND_OVER;
@@ -691,9 +780,9 @@ void InitGraphics(int argc, char* argv[]) {
     glutInit(&argc, argv);
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA);
     glutInitWindowPosition(100, 60);
-    glutInitWindowSize(700, 760);
+    glutInitWindowSize(720, 780);
     glutCreateWindow("Snake Wars 2D");
-    glClearColor(0.09f, 0.11f, 0.18f, 1.0f);
+    glClearColor(0.08f, 0.10f, 0.17f, 1.0f);
     glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glutDisplayFunc(OnDisplay); glutReshapeFunc(OnReshape);
     glutKeyboardFunc(OnKeyPress); glutSpecialFunc(OnSpecialKeyPress);

@@ -1,5 +1,4 @@
 #include <windows.h>
-#include <mmsystem.h>
 #include <gl/gl.h>
 #include <gl/glut.h>
 #include <stdio.h>
@@ -10,7 +9,6 @@
 #pragma comment(lib, "opengl32.lib")
 #pragma comment(lib, "glu32.lib")
 #pragma comment(lib, "glut32.lib")
-#pragma comment(lib, "winmm.lib")
 
 #define GRID_SIZE 30
 #define MAX_LEN 900
@@ -64,21 +62,6 @@ struct Particle {
 };
 Particle particles[MAX_PARTICLES];
 int shakeFrames = 0;
-
-void PlayVoiceOver(const char* wavFile) {
-    PlaySoundA(wavFile, NULL, SND_ASYNC | SND_FILENAME | SND_NODEFAULT);
-}
-
-void PlayOverlapSFX(const char* alias, const char* file) {
-    char cmd[256];
-    sprintf(cmd, "close %s", alias);
-    mciSendStringA(cmd, NULL, 0, NULL);
-    sprintf(cmd, "open \"%s\" alias %s", file, alias);
-    if (mciSendStringA(cmd, NULL, 0, NULL) == 0) {
-        sprintf(cmd, "play %s from 0", alias);
-        mciSendStringA(cmd, NULL, 0, NULL);
-    }
-}
 
 void SpawnParticles(float cx, float cy, float r, float g, float b) {
     for (int i = 0; i < 15; i++) {
@@ -195,8 +178,6 @@ void InitRound() {
 
     SpawnFreeCell(appleX[0], appleY[0]);
     SpawnFreeCell(appleX[1], appleY[1]);
-    PlayVoiceOver("vo_round_start.wav");
-    PlayOverlapSFX("bgm", "bgm.mp3");
 }
 
 void StartNewMatch() {
@@ -316,7 +297,6 @@ void StepSnake(Snake &s, Snake &opponent) {
             if (s.length > s.maxLength) s.maxLength = s.length;
             if (s.score > bestScore) bestScore = s.score;
             SpawnParticles(nx + 0.5f, ny + 0.5f, 1.0f, 0.25f, 0.25f);
-            PlayOverlapSFX("eat", "eat.wav");
             SpawnFreeCell(appleX[i], appleY[i]);
         }
     }
@@ -330,16 +310,15 @@ void StepSnake(Snake &s, Snake &opponent) {
         if (s.length > s.maxLength) s.maxLength = s.length;
         if (s.score > bestScore) bestScore = s.score;
         SpawnParticles(nx + 0.5f, ny + 0.5f, 1.0f, 0.85f, 0.1f);
-        PlayVoiceOver("vo_star.wav");
         starActive = 0; starTimer = 80;
     }
 
     if (pUpActive && nx == pUpX && ny == pUpY) {
         s.powerUpsUsed++; s.totalPowerUps++;
         SpawnParticles(nx + 0.5f, ny + 0.5f, 0.2f, 0.9f, 1.0f);
-        if (pUpType == 0) { s.speedTimer = 45; PlayVoiceOver("vo_speed.wav"); }
-        else if (pUpType == 1) { s.shieldActive = 1; PlayVoiceOver("vo_shield.wav"); }
-        else if (pUpType == 2) { opponent.reverseTimer = 40; PlayVoiceOver("vo_reverse.wav"); }
+        if (pUpType == 0) { s.speedTimer = 45; }
+        else if (pUpType == 1) { s.shieldActive = 1; }
+        else if (pUpType == 2) { opponent.reverseTimer = 40; }
         pUpActive = 0; pUpSpawnTimer = 60;
     }
 }
@@ -585,7 +564,6 @@ void OnTimer(int value) {
 
             if (p1.roundsWon >= WIN_ROUNDS || p2.roundsWon >= WIN_ROUNDS) {
                 gameState = STATE_GAME_OVER;
-                PlayVoiceOver("vo_win.wav");
             } else {
                 roundNumber++;
                 gameState = STATE_ROUND_OVER;

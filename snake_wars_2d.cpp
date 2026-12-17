@@ -7,7 +7,6 @@
 #include <time.h>
 #include <math.h>
 
-// Link OpenGL, GLUT, and Windows Multimedia libraries automatically in Visual Studio
 #pragma comment(lib, "opengl32.lib")
 #pragma comment(lib, "glu32.lib")
 #pragma comment(lib, "glut32.lib")
@@ -19,12 +18,11 @@
 #define PI 3.14159265f
 #define MAX_PARTICLES 20
 
-// Game States
 enum GameState { STATE_MENU, STATE_PLAYING, STATE_PAUSED, STATE_ROUND_OVER, STATE_GAME_OVER };
 GameState gameState = STATE_MENU;
 
-int gameMode = 2;    // 1 = 1-Player (vs AI), 2 = 2-Player
-int selectedMap = 0; // 0 = Open, 1 = Pillars, 2 = Corridors
+int gameMode = 2;
+int selectedMap = 0;
 int bestScore = 0;
 
 int obstacles[GRID_SIZE][GRID_SIZE];
@@ -33,8 +31,8 @@ struct Snake {
     int x[MAX_LEN];
     int y[MAX_LEN];
     int length;
-    int dir;          // 0:Right, 1:Up, 2:Left, 3:Down
-    int dirQueue[2];  // Input buffer for 2 quick key presses
+    int dir;
+    int dirQueue[2];
     int queueCount;
     int score;
     int roundsWon;
@@ -59,7 +57,6 @@ int pUpX = -1, pUpY = -1, pUpType = 0, pUpActive = 0, pUpSpawnTimer = 0;
 int roundNumber = 1;
 char roundMessage[128] = "";
 
-// In-Game Juice: 15-particle burst + 3-frame screen-shake
 struct Particle {
     float x, y, vx, vy;
     float r, g, b;
@@ -68,13 +65,10 @@ struct Particle {
 Particle particles[MAX_PARTICLES];
 int shakeFrames = 0;
 
-// --- Voice-Over & Overlapping Sound Helpers ---
-// Plays announcer voice-over WAV asynchronously (never freezes game loop)
 void PlayVoiceOver(const char* wavFile) {
     PlaySoundA(wavFile, NULL, SND_ASYNC | SND_FILENAME | SND_NODEFAULT);
 }
 
-// Plays overlapping SFX/BGM via MCI so it does not cut off PlaySound voice-overs
 void PlayOverlapSFX(const char* alias, const char* file) {
     char cmd[256];
     sprintf(cmd, "close %s", alias);
@@ -235,7 +229,6 @@ bool WillCollide(int nx, int ny) {
     return false;
 }
 
-// BFS Flood-Fill: counts reachable free cells (capped at 120) so AI avoids dead-end traps
 int CountReachableCells(int sx, int sy) {
     bool vis[GRID_SIZE][GRID_SIZE] = { false };
     int qx[MAX_LEN], qy[MAX_LEN], head = 0, tail = 0;
@@ -255,7 +248,6 @@ int CountReachableCells(int sx, int sy) {
     return tail;
 }
 
-// Upgraded AI: combines Manhattan distance with BFS flood-fill dead-end avoidance
 void ComputeAIMove() {
     int dx[4] = { 1, 0, -1, 0 };
     int dy[4] = { 0, 1, 0, -1 };
@@ -276,7 +268,7 @@ void ComputeAIMove() {
         if (!WillCollide(nx, ny)) {
             int space = CountReachableCells(nx, ny);
             int dist = abs(nx - targetX) + abs(ny - targetY);
-            // Penalize tight dead-ends heavily so AI survives longer
+
             int penalty = (space < p2.length + 4) ? (200 - space) * 10 : 0;
             int rank = dist + penalty;
             if (rank < bestRank) { bestRank = rank; bestDir = d; }
@@ -408,7 +400,6 @@ void OnDisplay() {
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
 
-    // 3-frame collision screen-shake
     if (shakeFrames > 0) {
         float sx = ((rand() % 11) - 5) * 0.08f;
         float sy = ((rand() % 11) - 5) * 0.08f;
@@ -464,7 +455,6 @@ void OnDisplay() {
     DrawSnake(p1, 0.2f, 0.88f, 0.35f);
     DrawSnake(p2, 0.25f, 0.55f, 0.98f);
 
-    // 15-particle GL_POINTS burst
     glPointSize(5.0f);
     glBegin(GL_POINTS);
     for (int i = 0; i < MAX_PARTICLES; i++) {
@@ -476,7 +466,6 @@ void OnDisplay() {
     glEnd();
     glPointSize(1.0f);
 
-    // Top HUD Bar
     glLoadIdentity();
     glColor3f(0.08f, 0.1f, 0.18f);
     glBegin(GL_QUADS);

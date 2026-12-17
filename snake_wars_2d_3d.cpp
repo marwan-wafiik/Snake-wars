@@ -7,7 +7,6 @@
 #include <time.h>
 #include <math.h>
 
-// Link OpenGL, GLUT, and Windows Multimedia libraries automatically in Visual Studio
 #pragma comment(lib, "opengl32.lib")
 #pragma comment(lib, "glu32.lib")
 #pragma comment(lib, "glut32.lib")
@@ -22,8 +21,8 @@
 enum GameState { STATE_MENU, STATE_PLAYING, STATE_PAUSED, STATE_ROUND_OVER, STATE_GAME_OVER };
 GameState gameState = STATE_MENU;
 
-int gameMode = 2;    // 1 = 1-Player (vs AI), 2 = 2-Player
-int selectedMap = 0; // 0 = Open, 1 = Pillars, 2 = Corridors
+int gameMode = 2;
+int selectedMap = 0;
 int bestScore = 0;
 int windowW = 800, windowH = 800;
 
@@ -33,7 +32,7 @@ struct Snake {
     int x[MAX_LEN];
     int z[MAX_LEN];
     int length;
-    int dir; // 0:+X(Right), 1:-Z(Up), 2:-X(Left), 3:+Z(Down)
+    int dir;
     int dirQueue[2];
     int queueCount;
     int score;
@@ -59,7 +58,6 @@ int pUpX = -1, pUpZ = -1, pUpType = 0, pUpActive = 0, pUpSpawnTimer = 0;
 int roundNumber = 1;
 char roundMessage[128] = "";
 
-// In-Game Juice: 15-particle 3D burst + 3-frame screen-shake
 struct Particle3D {
     float x, y, z, vx, vy, vz;
     float r, g, b;
